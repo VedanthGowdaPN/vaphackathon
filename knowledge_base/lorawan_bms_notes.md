@@ -1,11 +1,6 @@
-# LoRaWAN Telemetry & Battery Management System (BMS) Notes
-
-## LoRaWAN Sub-GHz Link Budget & Duty Cycle
-- Regional ISM bands: IN865 (865–867 MHz), EU868 (863–870 MHz), US915 (902–928 MHz).
-- Spreading factors SF7 through SF12 trade data rate (~5.5 kbps at SF7/125 kHz down to ~250 bps at SF12/125 kHz) for receiver sensitivity down to -137 dBm.
-- Maximum link budget exceeds 145 dB at +14 dBm TX power; EU868 sub-band duty cycle is capped at 1.0%.
-
-## Battery Management System (BMS) Protection Thresholds
-- Li-Ion NMC/LCO cell limits: overvoltage charge cutoff 4.25 V/cell (nominal 3.7 V), undervoltage discharge cutoff 2.80 V/cell.
-- LiFePO4 (LFP) cell limits: nominal 3.2 V/cell, max charge cutoff 3.65 V/cell, min discharge cutoff 2.50 V/cell.
-- Pack thermal envelope: charging permitted between 0 C and 45 C; discharging permitted between -20 C and 60 C.
+# SX1276 LoRaWAN Transceiver & 4S LiFePO4 BMS Field Spec
+- SX1276 sub-GHz LoRaWAN bands: IN865 (865–867 MHz), EU868 (868 MHz, 1.0% duty cycle), US915 (915 MHz).
+- LoRaWAN spreading factors SF7 (~5.5 kbps) to SF12 (~250–290 bps); max TX power +20 dBm (+14 dBm typical); SX1276 link budget up to 168 dB with receiver sensitivity -148 dBm at SF12 / 125 kHz BW (-137 dBm nominal).
+- 4S LiFePO4 (LFP) BMS pack: nominal 12.8 V (3.2 V/cell), full-charge cutoff 14.6 V (3.65 V/cell), over-discharge cutoff 10.0 V (2.50 V/cell).
+- Li-Ion NMC BMS cell limits: 3.7 V nominal, 4.25 V overvoltage cutoff, 2.80 V undervoltage cutoff.
+- BMS thermal interlock: disable battery charging below 0 C to prevent metallic lithium plating (charge 0–45 C, discharge -20 to 60 C).

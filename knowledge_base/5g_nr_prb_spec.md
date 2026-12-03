@@ -1,10 +1,5 @@
-# 5G NR Cell Radio & PRB SLA Specification
-
-## Physical Resource Block (PRB) & Spectrum Parameters
-- Band n78 (3.5 GHz mid-band TDD): 100 MHz channel bandwidth at 30 kHz subcarrier spacing yields 273 PRBs per slot.
-- Downlink / Uplink PRB utilization SLA limits: utilization >= 80% is WARNING congestion; utilization >= 90% is CRITICAL overload.
-
-## RF Link Quality & Packet Loss Thresholds
-- Reference Signal Received Power (RSRP): healthy coverage >= -95 dBm; weak coverage warning < -100 dBm; critical cell-edge dropout < -110 dBm.
-- Signal-to-Interference-plus-Noise Ratio (SINR): nominal >= 10 dB; degraded warning < 10 dB; critical interference < 5 dB.
-- Block Error Rate (BLER) / packet loss SLA: must remain below 1.0% for URLLC/eMBB control traffic; >= 2.0% indicates severe interference or backhaul congestion.
+# 5G NR gNodeB FR1 Physical Resource Block (PRB) & SLA Spec
+- 5G NR FR1 spans 410 MHz to 7125 MHz; Band n78 (3300–3800 MHz, 3.5 GHz TDD) at 30 kHz SCS and 100 MHz bandwidth yields 273 PRBs per slot (12 subcarriers per PRB = 3276 active subcarriers).
+- 5G NR PRB utilization: >= 80% WARNING congestion; > 85% for 3 consecutive windows triggers Congestion Load Balance alert; >= 90% CRITICAL overload.
+- 5G NR RF thresholds: RSRP >= -95 dBm healthy, < -100 dBm warning, < -110 dBm critical (< -112 dBm handover risk); SINR >= 10 dB nominal, < 10 dB warning, < 5 dB critical (< 3.0 dB severe).
+- 5G NR BLER / packet loss SLA < 1.0%; > 10% triggers MCS (Modulation Coding Scheme) step-down. Root causes: sector tilt mismatch, L-band/C-band uplink interference, backhaul SCTP jitter.

@@ -22,17 +22,30 @@ _STOPWORDS = {
     "which", "who", "why", "with", "would", "you", "your",
 }
 
+_GENERIC_RESCUE_TERMS = {
+    "current", "high", "limit", "limits", "low", "max", "maximum", "min",
+    "minimum", "power", "range", "rate", "rating", "spec", "specs",
+    "temperature", "threshold", "thresholds", "use", "value", "voltage",
+}
+
 
 def _extract_keywords(text: str) -> set[str]:
     tokens = re.findall(r"[a-z0-9_]+", text.lower())
-    return {tok for tok in tokens if len(tok) >= 2 and tok not in _STOPWORDS}
+    expanded: set[str] = set()
+    for tok in tokens:
+        if len(tok) >= 2 and tok not in _STOPWORDS:
+            expanded.add(tok)
+            for sub in re.findall(r"[a-z]+|[0-9]+", tok):
+                if len(sub) >= 2 and sub not in _STOPWORDS:
+                    expanded.add(sub)
+    return expanded
 
 
 def retrieve_context(
     question: str,
     db_dir: Path = DEFAULT_DB_DIR,
     top_k: int = 3,
-    max_distance: float = 1.45,
+    max_distance: float = 1.55,
     collection_name: str = "ece_knowledge",
 ) -> list[dict]:
     """Retrieve relevant ChromaDB chunks within max_distance, filtering out-of-domain queries."""
@@ -58,14 +71,18 @@ def retrieve_context(
     )
 
     q_keywords = _extract_keywords(question)
+    q_specific = q_keywords - _GENERIC_RESCUE_TERMS
     hits: list[dict] = []
     for doc, meta, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
         dist_val = float(dist)
         if dist_val > max_distance:
             continue
         doc_keywords = _extract_keywords(doc) | _extract_keywords(meta.get("source", ""))
-        # Require either strong semantic closeness (< 1.15) or at least 1 meaningful keyword match
-        if dist_val > 1.15 and q_keywords and not (q_keywords & doc_keywords):
+        # Strong semantic matches (<= 1.35) pass even for paraphrased queries with no lexical overlap;
+        # borderline matches (1.35..max_distance) must share at least one non-generic keyword.
+        if dist_val > 1.35 and q_specific and not (q_specific & doc_keywords):
+            continue
+        if dist_val > 1.35 and not q_specific and q_keywords and not (q_keywords & doc_keywords):
             continue
         hits.append({
             "source": meta.get("source", "unknown"),
@@ -81,18 +98,16 @@ def synthesize_answer(question: str, chunks: list[dict], mock_llm: bool = False)
         return REFUSAL_MESSAGE
 
     context_block = "\n\n".join(
-        f"[{c['source']}] (dist={c['distance']}): {c['text']}" for c in chunks
+        f"[{c['source']}] (dist={c.get('distance', 'n/a')}): {c['text']}" for c in chunks
     )
     load_dotenv()
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
 
     if mock_llm or not api_key or api_key == "gsk_replace_with_your_real_key":
         citations = ", ".join(f"[{src}]" for src in dict.fromkeys(c["source"] for c in chunks))
-        top = chunks[0]
-        return (
-            f"Grounded Answer (sources: {citations}, top_dist={top['distance']}):\n"
-            f"[{top['source']}]: {top['text']}"
-        )
+        evidence = "\n".join(f"[{c['source']}]: {c['text']}" for c in chunks)
+        top_dist = chunks[0].get("distance", "n/a")
+        return f"Grounded Answer (sources: {citations}, top_dist={top_dist}):\n{evidence}"
 
     model = os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
     payload = {
@@ -135,7 +150,7 @@ def main() -> None:
     parser.add_argument("question", type=str)
     parser.add_argument("--db-dir", type=Path, default=DEFAULT_DB_DIR)
     parser.add_argument("--top-k", type=int, default=3)
-    parser.add_argument("--max-distance", type=float, default=1.45)
+    parser.add_argument("--max-distance", type=float, default=1.55)
     parser.add_argument("--mock-llm", action="store_true")
     args = parser.parse_args()
 
