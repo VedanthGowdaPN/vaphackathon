@@ -1,0 +1,20 @@
+[
+  {
+    "node": "ESP32-N1",
+    "temp_c": 41.2,
+    "vbus_v": 4.98,
+    "status": "ok"
+  },
+  {
+    "node": "ESP32-N2",
+    "temp_c": 88.7,
+    "vbus_v": 4.71,
+    "status": "thermal_alert"
+  },
+  {
+    "node": "ESP32-N3",
+    "temp_c": 39.5,
+    "vbus_v": 5.01,
+    "status": "ok"
+  }
+]

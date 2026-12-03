@@ -1,6 +1,17 @@
 [
-  {"node_id": "NODE-01", "bus_v": 24.1, "vds_peak_v": 48.0, "temp_c": 46.2, "status": "ok"},
-  {"node_id": "NODE-02", "bus_v": 24.4, "vds_peak_v": 108.5, "temp_c": 94.8, "status": "critical_overvoltage"},
-  {"node_id": "NODE-03", "bus_v": 23.9, "vds_peak_v": 52.3, "temp_c": 49.0, "status": "ok"},
-  {"node_id": "NODE-04", "bus_v": 11.2, "vds_peak_v": 31.0, "temp_c": 79.5, "status": "brownout_warning"}
+  {"node_id": "NODE-01", "bus_v": 24.1, "vds_peak_v": 48.0, "temp_c": 46.2, "ta_c": 31.0, "id_a": 4.2, "rds_ohm": 0.044, "status": "ok"},
+  {"node_id": "NODE-02", "bus_v": 24.4, "vds_peak_v": 108.5, "temp_c": 94.8, "ta_c": 42.5, "id_a": 14.5, "rds_ohm": 0.058, "status": "critical_overvoltage"},
+  {"node_id": "NODE-03", "bus_v": 23.9, "vds_peak_v": 52.3, "temp_c": 49.0, "ta_c": 32.0, "id_a": 5.0, "rds_ohm": 0.045, "status": "ok"},
+  {"node_id": "NODE-04", "bus_v": 11.2, "vds_peak_v": 31.0, "temp_c": 79.5, "ta_c": 39.0, "id_a": 9.8, "rds_ohm": 0.052, "status": "brownout_warning"},
+  {"node_id": "NODE-05", "bus_v": 24.0, "vds_peak_v": 55.1, "temp_c": 52.4, "ta_c": 33.5, "id_a": 5.5, "rds_ohm": 0.046, "status": "ok"},
+  {"node_id": "NODE-06", "bus_v": 23.8, "vds_peak_v": 89.4, "temp_c": 72.1, "ta_c": 36.8, "id_a": 11.2, "rds_ohm": 0.050, "status": "inductive_ringing_warning"},
+  {"node_id": "NODE-07", "bus_v": 24.2, "vds_peak_v": 104.2, "temp_c": 82.6, "ta_c": 40.2, "id_a": 13.8, "rds_ohm": 0.055, "status": "critical_inductive_ringing"},
+  {"node_id": "NODE-08", "bus_v": 19.1, "vds_peak_v": 44.0, "temp_c": 61.8, "ta_c": 34.4, "id_a": 6.4, "rds_ohm": 0.048, "status": "transient_brownout_warning"},
+  {"node_id": "NODE-09", "bus_v": 16.4, "vds_peak_v": 38.5, "temp_c": 68.3, "ta_c": 35.1, "id_a": 7.9, "rds_ohm": 0.049, "status": "critical_brownout"},
+  {"node_id": "NODE-10", "bus_v": 24.3, "vds_peak_v": 61.0, "temp_c": 106.4, "ta_c": 48.0, "id_a": 16.2, "rds_ohm": 0.062, "status": "critical_thermal_runaway"},
+  {"node_id": "NODE-11", "bus_v": 24.0, "vds_peak_v": 58.7, "temp_c": 84.3, "ta_c": 41.0, "id_a": 12.1, "rds_ohm": 0.053, "status": "thermal_warning"},
+  {"node_id": "NODE-12", "bus_v": 24.1, "vds_peak_v": 93.8, "temp_c": 88.0, "ta_c": 43.2, "id_a": 13.0, "rds_ohm": 0.054, "status": "ringing_and_thermal_warning"},
+  {"node_id": "NODE-13", "bus_v": 23.7, "vds_peak_v": 49.5, "temp_c": 44.1, "ta_c": 29.5, "id_a": 3.8, "rds_ohm": 0.044, "status": "ok"},
+  {"node_id": "NODE-14", "bus_v": 17.5, "vds_peak_v": 101.2, "temp_c": 102.7, "ta_c": 46.5, "id_a": 17.0, "rds_ohm": 0.064, "status": "critical_multi_fault"},
+  {"node_id": "NODE-15", "bus_v": 24.5, "vds_peak_v": 46.8, "temp_c": 50.9, "ta_c": 32.8, "id_a": 4.9, "rds_ohm": 0.045, "status": "ok"}
 ]
