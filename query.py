@@ -1,0 +1,155 @@
+"""Grounded Vector RAG retrieval with out-of-domain rejection and cited synthesis."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import time
+from pathlib import Path
+import chromadb
+import requests
+from dotenv import load_dotenv
+
+DEFAULT_DB_DIR = Path(__file__).resolve().parent / "chroma_db"
+DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
+REFUSAL_MESSAGE = "Insufficient evidence in the indexed knowledge base to answer that question."
+
+_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+    "for", "from", "how", "i", "in", "is", "it", "me", "of", "on", "or",
+    "should", "tell", "that", "the", "this", "to", "what", "when", "where",
+    "which", "who", "why", "with", "would", "you", "your",
+}
+
+
+def _extract_keywords(text: str) -> set[str]:
+    tokens = re.findall(r"[a-z0-9_]+", text.lower())
+    return {tok for tok in tokens if len(tok) >= 2 and tok not in _STOPWORDS}
+
+
+def retrieve_context(
+    question: str,
+    db_dir: Path = DEFAULT_DB_DIR,
+    top_k: int = 3,
+    max_distance: float = 1.45,
+    collection_name: str = "ece_knowledge",
+) -> list[dict]:
+    """Retrieve relevant ChromaDB chunks within max_distance, filtering out-of-domain queries."""
+    if not isinstance(question, str) or not question.strip():
+        return []
+    if top_k <= 0:
+        raise ValueError("top_k must be positive.")
+
+    db_path = Path(db_dir)
+    if not db_path.exists():
+        return []
+
+    client = chromadb.PersistentClient(path=str(db_path))
+    collection = client.get_or_create_collection(collection_name)
+    total = collection.count()
+    if total == 0:
+        return []
+
+    res = collection.query(
+        query_texts=[question.strip()],
+        n_results=min(top_k, total),
+        include=["documents", "metadatas", "distances"],
+    )
+
+    q_keywords = _extract_keywords(question)
+    hits: list[dict] = []
+    for doc, meta, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
+        dist_val = float(dist)
+        if dist_val > max_distance:
+            continue
+        doc_keywords = _extract_keywords(doc) | _extract_keywords(meta.get("source", ""))
+        # Require either strong semantic closeness (< 1.15) or at least 1 meaningful keyword match
+        if dist_val > 1.15 and q_keywords and not (q_keywords & doc_keywords):
+            continue
+        hits.append({
+            "source": meta.get("source", "unknown"),
+            "distance": round(dist_val, 4),
+            "text": doc,
+        })
+    return hits
+
+
+def synthesize_answer(question: str, chunks: list[dict], mock_llm: bool = False) -> str:
+    """Generate a strictly grounded answer citing [source] filenames, or refuse if ungrounded."""
+    if not isinstance(question, str) or not question.strip() or not chunks:
+        return REFUSAL_MESSAGE
+
+    context_block = "\n\n".join(
+        f"[{c['source']}] (dist={c['distance']}): {c['text']}" for c in chunks
+    )
+    load_dotenv()
+    api_key = os.environ.get("GROQ_API_KEY", "").strip()
+
+    if mock_llm or not api_key or api_key == "gsk_replace_with_your_real_key":
+        citations = ", ".join(f"[{src}]" for src in dict.fromkeys(c["source"] for c in chunks))
+        top = chunks[0]
+        return (
+            f"Grounded Answer (sources: {citations}, top_dist={top['distance']}):\n"
+            f"[{top['source']}]: {top['text']}"
+        )
+
+    model = os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
+    payload = {
+        "model": model,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "Answer strictly using ONLY the provided technical context chunks. "
+                    "Cite every supporting source filename in brackets, e.g. [irf540n_mosfet.md]. "
+                    f"If the context does not directly support answering the question, reply exactly: '{REFUSAL_MESSAGE}'"
+                ),
+            },
+            {"role": "user", "content": f"Context:\n{context_block}\n\nQuestion: {question}"},
+        ],
+        "temperature": 0.1,
+        "max_tokens": 350,
+    }
+    if "qwen" in model.lower():
+        payload["reasoning_effort"] = "none"
+
+    resp = None
+    for attempt in range(4):
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=25,
+        )
+        if resp.status_code not in (400, 429) or attempt == 3:
+            break
+        wait_s = min(float(resp.headers.get("Retry-After", 4 * (attempt + 1))), 25.0) if resp.status_code == 429 else 1.0
+        time.sleep(wait_s)
+    resp.raise_for_status()
+    return resp.json()["choices"][0]["message"]["content"].strip()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Query grounded ECE Vector RAG pipeline.")
+    parser.add_argument("question", type=str)
+    parser.add_argument("--db-dir", type=Path, default=DEFAULT_DB_DIR)
+    parser.add_argument("--top-k", type=int, default=3)
+    parser.add_argument("--max-distance", type=float, default=1.45)
+    parser.add_argument("--mock-llm", action="store_true")
+    args = parser.parse_args()
+
+    chunks = retrieve_context(
+        args.question,
+        db_dir=args.db_dir,
+        top_k=args.top_k,
+        max_distance=args.max_distance,
+    )
+    print(f"Retrieved {len(chunks)} chunks:")
+    for chunk in chunks:
+        print(f" - [{chunk['source']}] dist={chunk['distance']}")
+    print("\n" + synthesize_answer(args.question, chunks, mock_llm=args.mock_llm))
+
+
+if __name__ == "__main__":
+    main()
