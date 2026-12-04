@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-import chromadb
+
+try:
+    from .ingest import _get_client
+except ImportError:
+    from ingest import _get_client
 
 
 class EpisodicMemory:
     def __init__(self, db_dir: Path) -> None:
-        db_dir.mkdir(parents=True, exist_ok=True)
-        self.client = chromadb.PersistentClient(path=str(db_dir))
+        resolved = db_dir.resolve()
+        resolved.mkdir(parents=True, exist_ok=True)
+        self.client = _get_client(str(resolved))
         self.col = self.client.get_or_create_collection("iot_episodic_aar")
 
     def store_aar(self, goal: str, lesson: str, steps: int) -> str:

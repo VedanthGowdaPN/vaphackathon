@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 import os
 import re
 import time
@@ -14,6 +15,13 @@ from dotenv import load_dotenv
 DEFAULT_DB_DIR = Path(__file__).resolve().parent / "chroma_db"
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 REFUSAL_MESSAGE = "Insufficient evidence in the indexed knowledge base to answer that question."
+
+_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_SUBTOKEN_RE = re.compile(r"[a-z]+|[0-9]+")
+_HTTP_SESSION = requests.Session()
+_ENV_LOADED = False
+_MAX_CACHE_ENTRIES = 8
+_CLIENT_CACHE: OrderedDict[str, tuple[tuple[int, int] | None, chromadb.ClientAPI]] = OrderedDict()
 
 _STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
@@ -29,13 +37,34 @@ _GENERIC_RESCUE_TERMS = {
 }
 
 
+def _sqlite_signature(db_dir: Path) -> tuple[int, int] | None:
+    try:
+        st = (db_dir / "chroma.sqlite3").stat()
+        return (st.st_ino, st.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def _get_client(db_path_str: str) -> chromadb.ClientAPI:
+    db_path = Path(db_path_str)
+    sig = _sqlite_signature(db_path)
+    cached = _CLIENT_CACHE.get(db_path_str)
+    if cached is not None and cached[0] == sig and sig is not None:
+        _CLIENT_CACHE.move_to_end(db_path_str)
+        return cached[1]
+    if len(_CLIENT_CACHE) >= _MAX_CACHE_ENTRIES:
+        _CLIENT_CACHE.popitem(last=False)
+    client = chromadb.PersistentClient(path=db_path_str)
+    _CLIENT_CACHE[db_path_str] = (_sqlite_signature(db_path), client)
+    return client
+
+
 def _extract_keywords(text: str) -> set[str]:
-    tokens = re.findall(r"[a-z0-9_]+", text.lower())
     expanded: set[str] = set()
-    for tok in tokens:
+    for tok in _TOKEN_RE.findall(text.lower()):
         if len(tok) >= 2 and tok not in _STOPWORDS:
             expanded.add(tok)
-            for sub in re.findall(r"[a-z]+|[0-9]+", tok):
+            for sub in _SUBTOKEN_RE.findall(tok):
                 if len(sub) >= 2 and sub not in _STOPWORDS:
                     expanded.add(sub)
     return expanded
@@ -54,11 +83,11 @@ def retrieve_context(
     if top_k <= 0:
         raise ValueError("top_k must be positive.")
 
-    db_path = Path(db_dir)
+    db_path = Path(db_dir).resolve()
     if not db_path.exists():
         return []
 
-    client = chromadb.PersistentClient(path=str(db_path))
+    client = _get_client(str(db_path))
     collection = client.get_or_create_collection(collection_name)
     total = collection.count()
     if total == 0:
@@ -92,22 +121,36 @@ def retrieve_context(
     return hits
 
 
+def _load_env_once() -> None:
+    global _ENV_LOADED
+    if not _ENV_LOADED:
+        load_dotenv()
+        _ENV_LOADED = True
+
+
+def _format_mock_answer(chunks: list[dict]) -> str:
+    citations = ", ".join(f"[{src}]" for src in dict.fromkeys(c["source"] for c in chunks))
+    evidence = "\n".join(f"[{c['source']}]: {c['text']}" for c in chunks)
+    top_dist = chunks[0].get("distance", "n/a")
+    return f"Grounded Answer (sources: {citations}, top_dist={top_dist}):\n{evidence}"
+
+
 def synthesize_answer(question: str, chunks: list[dict], mock_llm: bool = False) -> str:
     """Generate a strictly grounded answer citing [source] filenames, or refuse if ungrounded."""
     if not isinstance(question, str) or not question.strip() or not chunks:
         return REFUSAL_MESSAGE
 
+    if mock_llm:
+        return _format_mock_answer(chunks)
+
+    _load_env_once()
+    api_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not api_key or api_key == "gsk_replace_with_your_real_key":
+        return _format_mock_answer(chunks)
+
     context_block = "\n\n".join(
         f"[{c['source']}] (dist={c.get('distance', 'n/a')}): {c['text']}" for c in chunks
     )
-    load_dotenv()
-    api_key = os.environ.get("GROQ_API_KEY", "").strip()
-
-    if mock_llm or not api_key or api_key == "gsk_replace_with_your_real_key":
-        citations = ", ".join(f"[{src}]" for src in dict.fromkeys(c["source"] for c in chunks))
-        evidence = "\n".join(f"[{c['source']}]: {c['text']}" for c in chunks)
-        top_dist = chunks[0].get("distance", "n/a")
-        return f"Grounded Answer (sources: {citations}, top_dist={top_dist}):\n{evidence}"
 
     model = os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
     payload = {
@@ -131,7 +174,7 @@ def synthesize_answer(question: str, chunks: list[dict], mock_llm: bool = False)
 
     resp = None
     for attempt in range(4):
-        resp = requests.post(
+        resp = _HTTP_SESSION.post(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json=payload,

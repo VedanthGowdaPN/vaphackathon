@@ -94,3 +94,28 @@ def test_out_of_domain_and_edge_cases_refuse_safely(tmp_path: Path):
     assert retrieve_context("What is Vds of IRF540N?", db_dir=tmp_path / "nonexistent_db") == []
     with pytest.raises(ValueError):
         retrieve_context("valid question", db_dir=db, top_k=0)
+
+
+def test_ingest_handles_str_paths_bom_subdirs_and_external_collection_reset(tmp_path: Path):
+    import chromadb
+
+    kb_dir = tmp_path / "kb_edge"
+    kb_dir.mkdir()
+    (kb_dir / "subdir.md").mkdir()
+    (kb_dir / "bom_doc.md").write_text("\ufeffIRF540N Vds max is 100 V for switching stages.", encoding="utf-8")
+    db_dir = tmp_path / "chroma_edge"
+
+    # Invalid chunk_size fails fast even before ingesting
+    with pytest.raises(ValueError):
+        ingest_directory(kb_dir=kb_dir, db_dir=db_dir, chunk_size=0, overlap=0)
+    with pytest.raises(ValueError):
+        ingest_directory(kb_dir=kb_dir, db_dir=db_dir, chunk_size=True, overlap=0)  # type: ignore[arg-type]
+
+    count = ingest_directory(kb_dir=str(kb_dir), db_dir=str(db_dir))
+    assert count == 1
+    hits = retrieve_context("IRF540N Vds max", db_dir=db_dir)
+    assert hits and not hits[0]["text"].startswith("\ufeff")
+
+    # External collection deletion must invalidate manifest and re-index cleanly
+    chromadb.PersistentClient(path=str(db_dir)).delete_collection("ece_knowledge")
+    assert ingest_directory(kb_dir=kb_dir, db_dir=db_dir) == 1

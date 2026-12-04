@@ -20,6 +20,34 @@ except ImportError:
     from tools import TOOL_REGISTRY
 
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
+_HTTP_SESSION = requests.Session()
+_ENV_LOADED = False
+_SYSTEM_PROMPT = (
+    "Output ONLY a single raw JSON object starting with '{' and ending with '}'. "
+    "Never write text outside JSON. "
+    'Schema: {"thought": "...", "tool": "list_dir|read_telemetry|query_specs|rank_maintenance_priority|compute_mosfet_power_loss|write_report|FINAL_ANSWER", "args": {...}}. '
+    "Tools:\n"
+    "- list_dir(directory='.')\n"
+    "- read_telemetry(filepath)\n"
+    "- query_specs(query_text)\n"
+    "- rank_maintenance_priority(filepath=None, records=None) [prefer filepath='data/fleet_telemetry.json' to rank all records without copying JSON]\n"
+    "- compute_mosfet_power_loss(id_a, rds_ohm, ta_c, r_theta_ja=8.5, tj_safety_limit_c=125.0) [r_theta_ja defaults to 8.5 C/W project baseline]\n"
+    "- write_report(filepath, content)\n"
+    "- FINAL_ANSWER()\n"
+    "Workflow rules:\n"
+    "1. If precedents identify data/fleet_telemetry.json, do NOT call list_dir.\n"
+    "2. Rank the complete fleet via rank_maintenance_priority(filepath='data/fleet_telemetry.json'); NEVER copy all 15 records into tool arguments.\n"
+    "3. Query query_specs at most once if needed; never repeat identical tool calls and never search ChromaDB repeatedly for thermal resistance (use default r_theta_ja=8.5).\n"
+    "4. From preserved_state.ranking_result, take the highest-severity CRITICAL node and call compute_mosfet_power_loss once using its id_a, rds_ohm, and ta_c (simulated ambient/enclosure temperature). NEVER substitute temp_c (measured component temperature) for ta_c.\n"
+    "5. Write a concise Markdown report (under 240 words) to 'out/iot_report.md' with write_report clearly distinguishing simulated ambient temperature (ta_c), measured component temperature (temp_c), and estimated junction temperature (Tj), then return FINAL_ANSWER and stop."
+)
+
+
+def _load_env_once() -> None:
+    global _ENV_LOADED
+    if not _ENV_LOADED:
+        load_dotenv()
+        _ENV_LOADED = True
 
 
 def _compact_step(entry: dict) -> dict:
@@ -85,55 +113,37 @@ def _build_llm_context(goal: str, trace: list[dict], precedents: list[dict]) -> 
 
 
 def _llm_decide(goal: str, trace: list[dict], precedents: list[dict]) -> dict:
-    load_dotenv()
+    _load_env_once()
     key = os.environ.get("GROQ_API_KEY", "").strip()
     if not key or key == "gsk_replace_with_your_real_key":
         raise RuntimeError("Missing GROQ_API_KEY; use --mock-llm offline.")
     model = os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
+    base_messages = [
+        {"role": "system", "content": _SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(_build_llm_context(goal, trace, precedents))},
+    ]
     payload = {
         "model": model,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "Output ONLY a single raw JSON object starting with '{' and ending with '}'. "
-                    "Never write text outside JSON. "
-                    'Schema: {"thought": "...", "tool": "list_dir|read_telemetry|query_specs|rank_maintenance_priority|compute_mosfet_power_loss|write_report|FINAL_ANSWER", "args": {...}}. '
-                    "Tools:\n"
-                    "- list_dir(directory='.')\n"
-                    "- read_telemetry(filepath)\n"
-                    "- query_specs(query_text)\n"
-                    "- rank_maintenance_priority(filepath=None, records=None) [prefer filepath='data/fleet_telemetry.json' to rank all records without copying JSON]\n"
-                    "- compute_mosfet_power_loss(id_a, rds_ohm, ta_c, r_theta_ja=8.5, tj_safety_limit_c=125.0) [r_theta_ja defaults to 8.5 C/W project baseline]\n"
-                    "- write_report(filepath, content)\n"
-                    "- FINAL_ANSWER()\n"
-                    "Workflow rules:\n"
-                    "1. If precedents identify data/fleet_telemetry.json, do NOT call list_dir.\n"
-                    "2. Rank the complete fleet via rank_maintenance_priority(filepath='data/fleet_telemetry.json'); NEVER copy all 15 records into tool arguments.\n"
-                    "3. Query query_specs at most once if needed; never repeat identical tool calls and never search ChromaDB repeatedly for thermal resistance (use default r_theta_ja=8.5).\n"
-                    "4. From preserved_state.ranking_result, take the highest-severity CRITICAL node and call compute_mosfet_power_loss once using its id_a, rds_ohm, and ta_c (simulated ambient/enclosure temperature). NEVER substitute temp_c (measured component temperature) for ta_c.\n"
-                    "5. Write a concise Markdown report (under 240 words) to 'out/iot_report.md' with write_report clearly distinguishing simulated ambient temperature (ta_c), measured component temperature (temp_c), and estimated junction temperature (Tj), then return FINAL_ANSWER and stop."
-                ),
-            },
-            {"role": "user", "content": json.dumps(_build_llm_context(goal, trace, precedents))},
-        ],
+        "messages": base_messages,
         "temperature": 0.1,
         "max_tokens": 800,
         "response_format": {"type": "json_object"},
     }
     if "qwen" in model.lower():
         payload["reasoning_effort"] = "none"
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     resp = None
+    req_body = payload
     for attempt in range(4):
-        req_body = dict(payload)
         if attempt >= 1 and resp is not None and resp.status_code == 400:
-            req_body["messages"] = payload["messages"] + [
-                {"role": "user", "content": "Return ONLY a valid JSON object starting with '{'. No prose."}
-            ]
-            req_body["max_tokens"] = 700
-        resp = requests.post(
+            req_body = {
+                **payload,
+                "messages": base_messages + [{"role": "user", "content": "Return ONLY a valid JSON object starting with '{'. No prose."}],
+                "max_tokens": 700,
+            }
+        resp = _HTTP_SESSION.post(
             "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            headers=headers,
             json=req_body,
             timeout=30,
         )
@@ -238,6 +248,7 @@ def run_agent(
     precedents = mem.recall(goal)
 
     trace: list[dict] = []
+    has_error = False
     for step in range(1, max_steps + 1):
         t0 = time.perf_counter()
         try:
@@ -245,6 +256,7 @@ def run_agent(
             if not isinstance(decision, dict) or not isinstance(decision.get("tool"), str):
                 raise ValueError("Decision must be a JSON object with a string 'tool'.")
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            has_error = True
             trace.append({
                 "step": step,
                 "thought": "",
@@ -269,9 +281,11 @@ def run_agent(
                 obs = fn(workdir, **args)
             except Exception as exc:
                 obs = {"ok": False, "error": type(exc).__name__, "detail": str(exc)}
-        status = "ok" if obs.get("ok") else "error"
-        if status == "ok" and any(e["status"] == "error" for e in trace):
-            status = "recovered"
+        if obs.get("ok"):
+            status = "recovered" if has_error else "ok"
+        else:
+            status = "error"
+            has_error = True
         trace.append({
             "step": step,
             "thought": decision.get("thought", ""),

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-import chromadb
 
 DEFAULT_TJ_SAFETY_THRESHOLD_C = 125.0
 DEFAULT_R_THETA_JA_C_PER_W = 8.5
@@ -77,13 +76,17 @@ def read_telemetry(workdir: Path, filepath: str) -> dict:
         required_metrics = ("bus_v", "vds_peak_v", "temp_c")
         optional_metrics = ("id_a", "rds_ohm", "ta_c")
         for idx, row in enumerate(raw):
-            if not isinstance(row, dict) or not isinstance(row.get("node_id"), str) or not row["node_id"].strip():
+            if not isinstance(row, dict):
                 quarantined.append({"index": idx, "reason": "malformed_row"})
                 continue
-            missing_or_bad = [k for k in required_metrics if k not in row or not _is_finite_number(row[k])]
-            bad_optional = [k for k in optional_metrics if k in row and not _is_finite_number(row[k])]
-            if missing_or_bad or bad_optional:
-                quarantined.append({"index": idx, "node_id": row.get("node_id"), "reason": "NaN_or_non_numeric"})
+            node_id = row.get("node_id")
+            if not isinstance(node_id, str) or not node_id.strip():
+                quarantined.append({"index": idx, "reason": "malformed_row"})
+                continue
+            if any(k not in row or not _is_finite_number(row[k]) for k in required_metrics) or any(
+                k in row and not _is_finite_number(row[k]) for k in optional_metrics
+            ):
+                quarantined.append({"index": idx, "node_id": node_id, "reason": "NaN_or_non_numeric"})
                 continue
             valid.append(row)
         return {"ok": True, "filepath": filepath, "records": valid, "quarantined": quarantined}
@@ -95,11 +98,17 @@ def query_specs(workdir: Path, query_text: str) -> dict:
     try:
         if not isinstance(query_text, str) or not query_text.strip():
             return {"ok": False, "error": "ValueError", "detail": "query_text must be a non-empty string."}
-        client = chromadb.PersistentClient(path=str(workdir / "capstone_memory"))
+        try:
+            from .ingest import _get_client
+        except ImportError:
+            from ingest import _get_client
+        db_dir = (workdir / "capstone_memory").resolve()
+        client = _get_client(str(db_dir))
         col = client.get_or_create_collection("iot_specs")
-        if col.count() == 0:
+        total = col.count()
+        if total == 0:
             return {"ok": True, "hits": []}
-        res = col.query(query_texts=[query_text], n_results=min(2, col.count()), include=["documents", "distances"])
+        res = col.query(query_texts=[query_text], n_results=min(2, total), include=["documents", "distances"])
         return {"ok": True, "hits": [{"text": d, "distance": round(float(dist), 4)} for d, dist in zip(res["documents"][0], res["distances"][0])]}
     except Exception as exc:
         return {"ok": False, "error": type(exc).__name__, "detail": str(exc)}
@@ -250,6 +259,7 @@ def rank_maintenance_priority(
 
         required_metrics = ("bus_v", "vds_peak_v", "temp_c")
         classified: list[dict] = []
+        summary = {"CRITICAL": 0, "WARNING": 0, "NOMINAL": 0}
         for idx, row in enumerate(records):
             if not isinstance(row, dict) or not isinstance(row.get("node_id"), str) or not row["node_id"].strip():
                 return {"ok": False, "error": "ValidationError", "detail": f"Invalid record at index {idx}: missing valid node_id."}
@@ -260,14 +270,11 @@ def rank_maintenance_priority(
                         "error": "ValidationError",
                         "detail": f"Record '{row['node_id']}' at index {idx} has missing or non-finite '{metric}'.",
                     }
-            classified.append(_classify_telemetry_record(row))
+            entry = _classify_telemetry_record(row)
+            classified.append(entry)
+            summary[entry["priority"]] += 1
 
         classified.sort(key=lambda item: (-_PRIORITY_ORDER[item["priority"]], -item["severity_score"], item["node_id"]))
-        summary = {
-            "CRITICAL": sum(1 for item in classified if item["priority"] == "CRITICAL"),
-            "WARNING": sum(1 for item in classified if item["priority"] == "WARNING"),
-            "NOMINAL": sum(1 for item in classified if item["priority"] == "NOMINAL"),
-        }
         result = {
             "ok": True,
             "total_ranked": len(classified),

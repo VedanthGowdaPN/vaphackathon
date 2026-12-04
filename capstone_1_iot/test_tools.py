@@ -328,3 +328,23 @@ def test_mock_agent_uses_ambient_ta_c_and_quarantines_invalid_ta_c(tmp_path: Pat
     report_text = (tmp_path / "out" / "iot_report.md").read_text(encoding="utf-8")
     assert "Ambient ta_c=46.5 C (simulated telemetry)" in report_text
     assert "Component temp_c=102.7 C (measured)" in report_text
+
+
+def test_ingest_domain_kb_edge_cases_and_stale_cleanup(tmp_path: Path):
+    db_dir = tmp_path / "capstone_mem"
+    # Missing data_dir returns 0 cleanly without crashing
+    assert ingest_domain_kb(tmp_path / "missing_data", db_dir) == 0
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "not_a_file.md").mkdir()
+    spec = data_dir / "limits.md"
+    spec.write_text("\ufeff- IRF540N max Vds = 100 V.\n- Keep ringing < 85 V.\n", encoding="utf-8")
+
+    # Accepts str paths and ignores directory named *.md
+    assert ingest_domain_kb(str(data_dir), str(db_dir)) == 2
+    assert ingest_domain_kb(data_dir, db_dir) == 2
+
+    # Shrinking file cleans up stale rules on re-ingest
+    spec.write_text("- IRF540N max Vds = 100 V.\n", encoding="utf-8")
+    assert ingest_domain_kb(data_dir, db_dir) == 1
